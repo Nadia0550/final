@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Fruit Slicer — Pro</title>
+  <style>
+    :root{
+      --bg1:#6b0f1a;--bg2:#3d0911;--bg3:#1a0305;
+      --accent:#ff6b6b;--accent-2:#c92a2a;--panel:rgba(139,0,0,.4);--panel-2:rgba(107,15,26,.95);
+      --white:#fff
+    }
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{height:100%}
+    body{
+      background:linear-gradient(135deg,var(--bg1) 0%,var(--bg2) 50%,var(--bg3) 100%);
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Arial,Helvetica,sans-serif;
+      overflow:hidden;cursor:none
+    }
+
+    /* Canvas */
+    #gameCanvas{display:block;margin:0 auto;background:rgba(0,0,0,.25);border:3px solid #8b0000;box-shadow:0 0 30px rgba(139,0,0,.5)}
+
+    /* UI */
+    #ui{position:fixed;inset:20px auto auto 20px;z-index:10;color:var(--white);text-shadow:2px 2px 4px rgba(0,0,0,.8);}
+    .pill{font-size:20px;margin-bottom:10px;background:var(--panel);padding:10px 16px;border-radius:12px;border:2px solid var(--accent);display:inline-flex;gap:10px;align-items:center}
+    .badge{font-weight:700}
+    #combo{display:none;margin-left:8px}
+
+    /* Knife */
+    #knife{position:fixed;width:40px;height:40px;pointer-events:none;z-index:1000;transform:translate(-50%,-50%);font-size:40px;filter:drop-shadow(0 0 10px rgba(255,255,255,.6))}
+
+    /* Overlays */
+    .overlay{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.45);z-index:20}
+    .card{background:var(--panel-2);border:4px solid var(--accent);box-shadow:0 0 50px rgba(255,107,107,.5);padding:32px 36px;border-radius:20px;text-align:center;color:var(--white);max-width:560px}
+    .card h1{font-size:40px;margin-bottom:8px;color:var(--accent);text-shadow:3px 3px 6px rgba(0,0,0,.8)}
+    .card p{opacity:.95;margin:6px 0 14px}
+    .btn{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;border:none;padding:14px 24px;font-size:18px;border-radius:12px;cursor:pointer;font-weight:800;transition:transform .15s;box-shadow:0 4px 15px rgba(0,0,0,.3)}
+    .btn:hover{transform:scale(1.06)}
+    .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+
+    #instructions{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);color:var(--white);text-align:center;font-size:16px;background:rgba(107,15,26,.7);padding:10px 16px;border-radius:10px;border:2px solid var(--accent);z-index:9}
+
+    /* Pause hint */
+    #pauseHint{position:fixed;right:20px;top:20px;color:#fff;opacity:.9;background:var(--panel);border:2px solid var(--accent);border-radius:12px;padding:8px 12px;z-index:10;font-size:14px}
+
+    /* Mobile safe tap target */
+    .btn:active{transform:scale(.98)}
+    @media (max-width:540px){
+      .card{padding:22px}
+      .card h1{font-size:32px}
+      .btn{width:100%}
+      .pill{font-size:18px}
+    }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div id="score" class="pill">Score: <span class="badge" id="scoreVal">0</span> <span id="combo" class="badge">x1</span></div><br>
+    <div id="lives" class="pill">Lives: <span id="livesVal">❤️❤️❤️</span></div><br>
+    <div id="level" class="pill">Level: <span id="levelVal">1</span> • Best: <span id="bestVal">0</span></div>
+  </div>
+
+  <div id="pauseHint">⏸ Press <b>P</b> to pause • 🔊 <b>M</b> to mute</div>
+
+  <canvas id="gameCanvas"></canvas>
+  <div id="knife">🔪</div>
+
+  <!-- Start Screen -->
+  <div id="startOverlay" class="overlay">
+    <div class="card">
+      <h1>AI Fruit Slicer</h1>
+      <p>Swipe through fruit 🍉🍓 and dodge bombs 💣. Chain fast slices for combo multipliers!</p>
+      <div class="row" style="margin:10px 0 18px">
+        <span class="pill">🎮 Mouse / Touch to slice</span>
+        <span class="pill">⏸ P = Pause</span>
+        <span class="pill">🔊 M = Mute</span>
+      </div>
+      <button id="playBtn" class="btn">Play</button>
+    </div>
+  </div>
+
+  <!-- Game Over -->
+  <div id="gameOver" class="overlay" style="display:none">
+    <div class="card">
+      <h1>Game Over!</h1>
+      <p id="finalScore">Final Score: 0</p>
+      <p id="winMessage"></p>
+      <div style="height:8px"></div>
+      <button id="restartBtn" class="btn">Play Again</button>
+    </div>
+  </div>
+
+  <div id="instructions">🖱️/👆 Slice fruit — avoid bombs. Fast chains = big combos!</div>
+
+  <script>
+    // ===== Canvas & DPR setup =====
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    function resize(){
+      canvas.style.width = window.innerWidth + 'px';
+      canvas.style.height = window.innerHeight + 'px';
+      canvas.width = Math.floor(window.innerWidth * DPR);
+      canvas.height = Math.floor(window.innerHeight * DPR);
+      ctx.scale(DPR, DPR);
+    }
+    resize();
+    window.addEventListener('resize', ()=>{ ctx.setTransform(1,0,0,1,0,0); resize(); });
+
+    // ===== Game State =====
+    let running = false, paused = false, muted = false;
+    let score = 0, lives = 3, level = 1, best = Number(localStorage.getItem('fruit_best')||0);
+    let spawnRate = 1600; // ms, will scale with level
+    let lastSpawn = 0, lastTime = 0;
+    let fruits = [], bombs = [], particles = [];
+    const fruitEmojis = ['🍎','🍊','🍋','🍌','🍉','🍇','🍓','🥝','🍑','🍒'];
+
+    // Combo system
+    let combo = 1, comboTimer = 0, COMBO_WINDOW = 420; // ms
+
+    // Knife / pointer trail
+    const knife = document.getElementById('knife');
+    let trail = []; // recent points {x,y,t}
+    const TRAIL_LEN = 16;
+
+    // UI refs
+    const scoreVal = document.getElementById('scoreVal');
+    const livesVal = document.getElementById('livesVal');
+    const levelVal = document.getElementById('levelVal');
+    const bestVal  = document.getElementById('bestVal'); bestVal.textContent = best;
+    const comboEl  = document.getElementById('combo');
+
+    // Overlays
+    const startOverlay = document.getElementById('startOverlay');
+    const gameOverOverlay = document.getElementById('gameOver');
+
+    // ===== Simple WebAudio beeps (no assets) =====
+    let audioCtx;
+    function beep(freq=600, dur=0.06, type='sine', vol=.08){
+      if(muted) return;
+      try{
+        audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = type; o.frequency.value = freq; o.connect(g); g.connect(audioCtx.destination);
+        g.gain.value = vol; const now = audioCtx.currentTime;
+        g.gain.setValueAtTime(vol, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(.02, dur));
+        o.start(now); o.stop(now + dur);
+      }catch(e){/* noop */}
+    }
+    const sfx = { slice:()=>beep(880,.05,'triangle',.09), bomb:()=>beep(120,.2,'sawtooth',.09), hurt:()=>beep(280,.12,'square',.08), level:()=>beep(660,.14,'triangle',.08) };
+
+    // ===== Entities =====
+    class Fruit{
+      constructor(x,y){
+        this.x=x; this.y=y; this.vx=(Math.random()-.5)*5; this.vy=-10 - Math.random()*6;
+        this.g=0.35; this.size=40+Math.random()*20; this.rot=Math.random()*Math.PI*2; this.rv=(Math.random()-.5)*0.22;
+        this.emoji=fruitEmojis[(Math.random()*fruitEmojis.length)|0];
+        this.sliced=false; this.dead=false;
+      }
+      update(dt){ this.vy+=this.g*dt*0.06; this.x+=this.vx*dt*0.06; this.y+=this.vy*dt*0.06; this.rot+=this.rv*dt*0.06; if(this.y>innerHeight+100) this.dead=true; }
+      draw(){ ctx.save(); ctx.translate(this.x,this.y); ctx.rotate(this.rot); ctx.font=`${this.size}px Arial`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(this.emoji,0,0); ctx.restore(); }
+    }
+    class Bomb{
+      constructor(x,y){ this.x=x; this.y=y; this.vx=(Math.random()-.5)*5; this.vy=-10 - Math.random()*6; this.g=0.35; this.size=50; this.rot=Math.random()*Math.PI*2; this.rv=(Math.random()-.5)*0.22; this.dead=false; }
+      update(dt){ this.vy+=this.g*dt*0.06; this.x+=this.vx*dt*0.06; this.y+=this.vy*dt*0.06; this.rot+=this.rv*dt*0.06; if(this.y>innerHeight+100) this.dead=true; }
+      draw(){ ctx.save(); ctx.translate(this.x,this.y); ctx.rotate(this.rot); ctx.font=`${this.size}px Arial`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('💣',0,0); ctx.restore(); }
+    }
+    class Particle{
+      constructor(x,y,color){ this.x=x; this.y=y; this.vx=(Math.random()-.5)*10; this.vy=(Math.random()-.5)*10; this.life=1; this.decay=0.02; this.size=Math.random()*8+4; this.color=color; }
+      update(dt){ this.x+=this.vx*dt*0.06; this.y+=this.vy*dt*0.06; this.life-=this.decay*dt*0.06; }
+      draw(){ ctx.globalAlpha=Math.max(0,this.life); ctx.fillStyle=this.color; ctx.beginPath(); ctx.arc(this.x,this.y,this.size,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; }
+    }
+
+    // ===== Helpers =====
+    function spawnFruit(){ fruits.push(new Fruit(Math.random()*innerWidth, innerHeight)); }
+    function spawnBomb(){ bombs.push(new Bomb(Math.random()*innerWidth, innerHeight)); }
+    function createBurst(x,y,n,color){ for(let i=0;i<n;i++) particles.push(new Particle(x,y,color)); }
+    function hearts(n){ return '❤️'.repeat(Math.max(0,n)); }
+    function updateUI(){ scoreVal.textContent=score; livesVal.textContent=hearts(lives); levelVal.textContent=level; bestVal.textContent=best; comboEl.style.display = (combo>1)?'inline-block':'none'; comboEl.textContent = `x${combo}`; }
+
+    function newLevelIfNeeded(){ const newLevel = Math.floor(score/120)+1; if(newLevel>level){ level=newLevel; spawnRate=Math.max(850,1600 - level*90); sfx.level(); createBurst(innerWidth-80,60,18,'#ffd166'); updateUI(); }}
+
+    function endGame(){ running=false; gameOverOverlay.style.display='grid'; document.getElementById('finalScore').textContent=`Final Score: ${score}`;
+      let msg=''; if(score>=500) msg='🎉 AMAZING! You are a Master Slicer!'; else if(score>=300) msg=`🌟 Great job! You reached Level ${level}!`; else if(score>=120) msg='👍 Good effort! Keep practicing!'; else msg='Keep training!';
+      document.getElementById('winMessage').textContent=msg;
+      best = Math.max(best, score); localStorage.setItem('fruit_best', String(best)); updateUI(); }
+
+    // Segment-circle hit test (better slicing)
+    function segIntersectsCircle(x1,y1,x2,y2,cx,cy,r){
+      const dx=x2-x1, dy=y2-y1; const fx=x1-cx, fy=y1-cy; const a=dx*dx+dy*dy; if(a===0){ const d=Math.hypot(x1-cx,y1-cy); return d<r; }
+      let t=-(fx*dx+fy*dy)/a; t=Math.max(0,Math.min(1,t)); const px=x1+t*dx, py=y1+t*dy; return Math.hypot(px-cx,py-cy)<r;
+    }
+
+    // ===== Pointer (mouse/touch/pointer) =====
+    let lastPX=0,lastPY=0, haveLast=false;
+    function onMove(clientX, clientY){
+      knife.style.left = clientX + 'px';
+      knife.style.top  = clientY + 'px';
+      if(haveLast){ const dx=clientX-lastPX, dy=clientY-lastPY; const speed=Math.hypot(dx,dy); if(speed>2){ const angle=Math.atan2(dy,dx)*180/Math.PI+45; knife.style.transform=`translate(-50%,-50%) rotate(${angle}deg)`; } }
+      trail.push({x:clientX,y:clientY,t:performance.now()}); if(trail.length>TRAIL_LEN) trail.shift();
+      // Collisions using segments along the trail
+      if(running && !paused){
+        for(let s=1;s<trail.length;s++){
+          const a=trail[s-1], b=trail[s];
+          // fruits
+          for(let i=fruits.length-1;i>=0;i--){ const f=fruits[i]; if(!f.sliced && segIntersectsCircle(a.x,a.y,b.x,b.y,f.x,f.y,f.size*0.9)){ f.sliced=true; fruits.splice(i,1); score += 10*combo; comboTimer = COMBO_WINDOW; combo = Math.min(9, combo+1); sfx.slice(); createBurst(f.x,f.y,22,'#ff6b6b'); newLevelIfNeeded(); updateUI(); navigator.vibrate?.(10); }
+          }
+          // bombs
+          for(let j=bombs.length-1;j>=0;j--){ const bmb=bombs[j]; if(segIntersectsCircle(a.x,a.y,b.x,b.y,bmb.x,bmb.y,bmb.size*0.9)){ bombs.splice(j,1); lives = 0; sfx.bomb(); createBurst(bmb.x,bmb.y,50,'#ff8800'); updateUI(); endGame(); return; }
+          }
+        }
+      }
+      lastPX=clientX; lastPY=clientY; haveLast=true;
+    }
+
+    // Unified pointer events
+    window.addEventListener('pointermove', e=> onMove(e.clientX,e.clientY), {passive:true});
+    window.addEventListener('pointerdown', e=> onMove(e.clientX,e.clientY), {passive:true});
+    window.addEventListener('pointerleave', ()=>{ trail.length=0; haveLast=false; });
+
+    // Keys
+    window.addEventListener('keydown', e=>{
+      if(e.key==='p' || e.key==='P'){ if(!running) return; paused=!paused; if(!paused) lastTime=0; }
+      if(e.key==='m' || e.key==='M'){ muted=!muted; }
+    });
+
+    // Buttons
+    document.getElementById('playBtn').addEventListener('click', ()=>{ startOverlay.style.display='none'; reset(); running=true; });
+    document.getElementById('restartBtn').addEventListener('click', ()=>{ gameOverOverlay.style.display='none'; reset(); running=true; });
+
+    function reset(){ score=0; lives=3; level=1; spawnRate=1600; lastSpawn=0; fruits.length=0; bombs.length=0; particles.length=0; combo=1; comboTimer=0; paused=false; updateUI(); }
+
+    // ===== Main loop =====
+    function loop(ts){
+      if(!running){ requestAnimationFrame(loop); return; }
+      if(paused){ ctx.clearRect(0,0,innerWidth,innerHeight); drawTrail(); requestAnimationFrame(loop); return; }
+      const dt = (lastTime? (ts-lastTime):16.6); lastTime=ts;
+
+      // Clear
+      ctx.clearRect(0,0,innerWidth,innerHeight);
+
+      // Spawn
+      if(ts - lastSpawn > spawnRate){ Math.random()<0.86? spawnFruit(): spawnBomb(); lastSpawn = ts; }
+
+      // Update arrays backwards for safe splice
+      for(let i=fruits.length-1;i>=0;i--){ const f=fruits[i]; f.update(dt); f.draw(); if(f.dead){ fruits.splice(i,1); if(!f.sliced){ lives--; sfx.hurt(); updateUI(); if(lives<=0){ endGame(); } } } }
+      for(let j=bombs.length-1;j>=0;j--){ const b=bombs[j]; b.update(dt); b.draw(); if(b.dead) bombs.splice(j,1); }
+      for(let k=particles.length-1;k>=0;k--){ const p=particles[k]; p.update(dt); p.draw(); if(p.life<=0) particles.splice(k,1); }
+
+      // Combo decay
+      if(combo>1){ comboTimer -= dt; if(comboTimer<=0){ combo=1; updateUI(); } }
+
+      // Slice trail FX
+      drawTrail();
+
+      requestAnimationFrame(loop);
+    }
+
+    function drawTrail(){
+      if(trail.length>1){ ctx.strokeStyle = '#ff6b6b'; ctx.lineWidth = 4; ctx.lineCap='round'; ctx.shadowBlur=10; ctx.shadowColor='#ff6b6b'; ctx.beginPath(); ctx.moveTo(trail[0].x, trail[0].y); for(let i=1;i<trail.length;i++){ ctx.lineTo(trail[i].x, trail[i].y);} ctx.stroke(); ctx.shadowBlur=0; }
+      // Trim old points
+      const now=performance.now(); while(trail.length && now - trail[0].t > 180){ trail.shift(); }
+    }
+
+    // Kick off render cycle
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
